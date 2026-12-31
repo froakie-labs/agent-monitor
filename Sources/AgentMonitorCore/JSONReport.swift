@@ -8,8 +8,14 @@ public enum JSONReport {
         let cpu: Double
         let memory: UInt64
         let watts: Double
+        let guardrails: Guardrails
         let agents: [Group]
         let other: [Item]
+    }
+
+    struct Guardrails: Encodable {
+        let enabled: Bool
+        let autoThrottled: Int
     }
 
     struct Group: Encodable {
@@ -31,6 +37,9 @@ public enum JSONReport {
         let watts: Double
         let processes: Int
         let ports: [UInt16]
+        let autoThrottled: Bool
+        /// "cpu" or "memory"; left out unless auto-throttled.
+        let autoThrottleReason: String?
         let activities: [Item]
     }
 
@@ -43,7 +52,8 @@ public enum JSONReport {
         let memory: UInt64
     }
 
-    public static func render(_ snap: Snapshot, pretty: Bool, now: Date = Date()) -> String {
+    public static func render(_ snap: Snapshot, pretty: Bool, guardrails: GuardrailStatus = .off,
+                              now: Date = Date()) -> String {
         // JSONEncoder throws on NaN or infinity; report those as 0 rather than failing the line.
         func r(_ v: Double) -> Double { v.isFinite ? (v * 10).rounded() / 10 : 0 }
         func item(_ a: Activity) -> Item {
@@ -55,12 +65,16 @@ public enum JSONReport {
             cpu: r(snap.cpu),
             memory: snap.groups.reduce(0) { $0 + $1.memory },
             watts: r(snap.groups.reduce(0) { $0 + $1.watts }),
+            guardrails: Guardrails(enabled: guardrails.enabled,
+                                   autoThrottled: snap.sessions.filter { guardrails.sessions[$0.id] != nil }.count),
             agents: snap.groups.map { g in
                 Group(name: g.name, cpu: r(g.cpu), memory: g.memory, watts: r(g.watts),
                       sessions: g.sessions.map { s in
                           SessionItem(id: s.id, title: s.title, kind: s.agent.kind == .cli ? "cli" : "app",
                                       pid: s.root.pid, status: s.status, cpu: r(s.cpu), memory: s.memory,
                                       watts: r(s.watts), processes: s.procs.count, ports: s.ports,
+                                      autoThrottled: guardrails.sessions[s.id] != nil,
+                                      autoThrottleReason: guardrails.sessions[s.id]?.rawValue,
                                       activities: s.activities.map(item))
                       })
             },

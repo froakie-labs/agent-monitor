@@ -15,7 +15,9 @@ struct AgentMonitorApp: App {
             MenuView(monitor: monitor)
         } label: {
             let cpu = monitor.snapshot.cpu
-            Image(systemName: "cpu")
+            let autoThrottled = monitor.guardrail.engaged.count
+            Image(systemName: autoThrottled > 0 ? "tortoise.fill" : "cpu")
+                .accessibilityLabel(autoThrottled > 0 ? "Agent CPU, \(autoThrottled) auto-throttled" : "Agent CPU")
             Text(formatCPU(cpu)).monospacedDigit()
                 .onAppear { monitor.start() }
         }
@@ -46,7 +48,7 @@ if args.contains("--help") || args.contains("-h") {
     _ = sampler.sample()
     while true {
         Thread.sleep(forTimeInterval: 2)
-        print(JSONReport.render(report(sampler), pretty: false))
+        print(JSONReport.render(report(sampler), pretty: false, guardrails: .current()))
         fflush(stdout)
     }
 } else if args.contains("--json") || args.contains("--text") {
@@ -54,7 +56,8 @@ if args.contains("--help") || args.contains("-h") {
     _ = sampler.sample()
     Thread.sleep(forTimeInterval: 1)
     let snap = report(sampler)
-    print(args.contains("--json") ? JSONReport.render(snap, pretty: true) : TextReport.render(snap))
+    print(args.contains("--json") ? JSONReport.render(snap, pretty: true, guardrails: .current())
+                                  : TextReport.render(snap, guardrails: .current()))
 } else if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {
     let seconds = args.firstIndex(of: "--seconds").flatMap { Int(args[$0 + 1]) } ?? 10
     MainActor.assumeIsolated {

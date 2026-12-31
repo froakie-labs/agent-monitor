@@ -1,6 +1,6 @@
 # agent-monitor
 
-Activity Monitor for AI coding agents. A macOS menu-bar app that shows which agent (Claude Code, Codex, Cursor, Antigravity) is using your CPU, memory and energy, and what each one is running right now. Throttle, pause or kill a runaway session from the menu.
+Activity Monitor for AI coding agents. A macOS menu-bar app that shows which agent (Claude Code, Codex, Cursor, Gemini CLI, OpenCode and [more](#supported-agents)) is using your CPU, memory and energy, and what each one is running right now. Throttle, pause or kill a runaway session from the menu.
 
 ## Install
 
@@ -34,9 +34,9 @@ scripts/bundle.sh        # → dist/AgentMonitor.app
 
 **In the menu bar:** a CPU icon and the total CPU all your agents are using, such as `212%`. 100% means one full core, so an agent running parallel builds or tests can go well past 100%.
 
-**When you click it**, agents are grouped by tool (Claude Code, Codex, Cursor, Antigravity, Claude Desktop), with CPU, memory and power totals for each. Every session gets a card:
+**When you click it**, agents are grouped by tool, with CPU, memory and power totals for each. Every session gets a card:
 
-- Each Claude Code or `cursor-agent` terminal is its own session, labeled by its project folder (worktrees are marked). A desktop app like Cursor is one card for the app and all its helpers.
+- Each terminal agent, such as Claude Code or Gemini CLI, is its own session, labeled by its project folder (worktrees are marked). A desktop app like Cursor is one card for the app and all its helpers.
 - A sparkline of the last three minutes of CPU, plus current CPU and memory.
 - A status line: `idle`, `working`, or what it's running, such as `running cargo build in forge`.
 - Badges for any ports its processes are listening on, such as `:3000`, so you can tell which worktree's dev server is which.
@@ -46,6 +46,11 @@ scripts/bundle.sh        # → dist/AgentMonitor.app
 
 Below that, **Not an agent** lists any of your other processes using more than 30% CPU, such as Chrome helpers.
 
+### Supported agents
+
+- **Terminal:** Claude Code, `cursor-agent`, Hermes, Droid, OpenCode, Gemini CLI, Aider
+- **Desktop:** Claude Desktop, Codex (app and CLI, as one card), Cursor, Windsurf, Antigravity
+
 ## Controls
 
 The `⋯` button on each card acts on the session's whole process tree:
@@ -53,6 +58,14 @@ The `⋯` button on each card acts on the session's whole process tree:
 - **Throttle** (the safe default): moves everything the agent spawned (builds, tests, dev servers) to macOS's background priority, the same policy as `taskpolicy -b`. Those processes run on efficiency cores with throttled disk and network I/O. The agent's own process stays at normal priority, so its UI and model connection stay responsive while the heavy work slows down. Existing child processes don't inherit the policy, so it is re-applied on every poll to catch new ones.
 - **Pause**: freezes every process with `SIGSTOP`, parent first so it can't spawn children that get missed, re-reading the tree until nothing new appears. Resume continues them in reverse order. It frees the CPU immediately, but while paused the agent's connection to its model can time out.
 - **Kill session**: sends `SIGTERM` to every process (plus `SIGCONT`, so paused ones can handle it), then `SIGKILL` to anything still running after 3 seconds.
+
+### Auto-throttle
+
+Off by default. Tick **Auto-throttle heavy sessions** at the bottom of the menu, then choose a CPU limit, a memory limit or both, and how long a session has to stay over one (60 seconds unless you change it). Short spikes don't count: one sample back under the limit restarts the clock.
+
+A session that stays over is throttled exactly as if you had picked **Throttle**. It is never paused or killed. Its card gets an `auto-throttled` badge, the menu-bar icon turns into a tortoise, and you can opt in to a notification. The throttle is lifted once the session has been under every limit for the same length of time, or when you turn the setting off or quit the app. If you pick **Stop throttling**, the session is left alone until it calms down and then goes over again.
+
+Throttling slows CPU, disk and network use. It doesn't free memory, so with a memory limit it mostly serves as a warning.
 
 ## How it works
 
@@ -76,7 +89,7 @@ agentmon --json             # one JSON report
 agentmon --json --watch     # one JSON line every 2 seconds, for widgets and scripts
 ```
 
-The JSON has totals plus `agents[].sessions[]`, each with `title`, `status`, `cpu` (percent of one core), `memory` (bytes), `watts`, `ports` and its busiest `activities`. For example, to put agent CPU in a tmux status line:
+The JSON has totals plus `agents[].sessions[]`, each with `title`, `status`, `cpu` (percent of one core), `memory` (bytes), `watts`, `ports`, `auto_throttled` and its busiest `activities`. `guardrails` says whether auto-throttle is on and how many sessions it is holding; those fields describe the running menu-bar app, because the command itself never throttles anything. For example, to put agent CPU in a tmux status line:
 
 ```sh
 agentmon --json | jq -r '"agents \(.cpu | round)%"'

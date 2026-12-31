@@ -1,5 +1,5 @@
 import AgentMonitorCore
-import Foundation
+import AppKit
 import Observation
 
 /// Owns the sampler. An actor so sampling (hundreds of syscalls) stays off the main thread.
@@ -32,11 +32,27 @@ final class Monitor {
     private(set) var orphans: [Orphan] = []
     private var orphanTracker = OrphanTracker()
 
+    private(set) var guardrail = Guardrail()
+    var guardrailSettings = GuardrailSettings.load() {
+        didSet { guardrailSettings.store() }
+    }
+    /// Only the running app enforces guardrails; `--snapshot` just draws the menu.
+    private var enforcesGuardrails = false
+    private var savedStatus: GuardrailStatus?
+    /// Sessions left auto-throttled by a previous run that crashed or was killed.
+    private var leftovers: Set<String> = []
+
     private let engine = Engine()
     private var loop: Task<Void, Never>?
 
     func start() {
         guard loop == nil else { return }
+        enforcesGuardrails = true
+        if GuardrailStatus.current().owner == nil { leftovers = Set((GuardrailStatus.saved()?.sessions ?? [:]).keys) }
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
+                                               queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.releaseGuardrails() }
+        }
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.tick()
@@ -49,9 +65,11 @@ final class Monitor {
         let snap = await engine.snapshot()
         let live = Set(snap.sessions.map(\.id))
 
+        if enforcesGuardrails { applyGuardrails(snap) }
+
         // Throttling isn't inherited by children that already exist, and agents spawn new ones
         // constantly, so re-apply it to every member on every poll.
-        for session in snap.sessions where throttled.contains(session.id) {
+        for session in snap.sessions where isThrottled(session) {
             Control.setThrottled(session.workers, true)
         }
         throttled.formIntersection(live)
@@ -67,13 +85,56 @@ final class Monitor {
         snapshot = snap
     }
 
+    // MARK: guardrails
+
+    /// Engaged sessions get throttled by the loop in `tick`, like ones the user throttled.
+    private func applyGuardrails(_ snap: Snapshot) {
+        // systemUptime stops during sleep, so a nap doesn't count as sustained load.
+        let change = guardrail.update(snap, settings: guardrailSettings, throttled: throttled,
+                                      now: ProcessInfo.processInfo.systemUptime)
+        let release = leftovers.union(change.released)
+        leftovers = []
+        for s in snap.sessions where release.contains(s.id) && !isThrottled(s) {
+            Control.setThrottled(s.procs, false)
+        }
+        if guardrailSettings.notify {
+            for s in snap.sessions where change.engaged.contains(s.id) {
+                if let reason = guardrail.engaged[s.id] { Notifier.autoThrottled(s, reason) }
+            }
+        }
+        saveGuardrailStatus(enabled: guardrailSettings.enabled)
+    }
+
+    /// Nobody would lift the throttle after the app quits, so lift it on the way out.
+    private func releaseGuardrails() {
+        for s in snapshot.sessions where guardrail.engaged[s.id] != nil {
+            Control.setThrottled(s.procs, false)
+            guardrail.dismiss(s.id)
+        }
+        saveGuardrailStatus(enabled: false)
+    }
+
+    private func saveGuardrailStatus(enabled: Bool) {
+        let status = GuardrailStatus(enabled: enabled, sessions: guardrail.engaged, owner: Control.current)
+        guard status != savedStatus else { return }
+        do {
+            try status.save()
+            savedStatus = status
+        } catch {
+            NSLog("agent-monitor: could not save guardrail status: \(error)")
+        }
+    }
+
     // MARK: controls
 
-    func isThrottled(_ s: Session) -> Bool { throttled.contains(s.id) }
+    func isAutoThrottled(_ s: Session) -> Bool { guardrail.engaged[s.id] != nil }
+    func isThrottled(_ s: Session) -> Bool { throttled.contains(s.id) || isAutoThrottled(s) }
     func isPaused(_ s: Session) -> Bool { paused[s.id] != nil }
 
     func toggleThrottle(_ s: Session) {
-        if throttled.remove(s.id) != nil {
+        if isThrottled(s) {
+            throttled.remove(s.id)
+            guardrail.dismiss(s.id)
             Control.setThrottled(s.procs, false)
         } else {
             throttled.insert(s.id)

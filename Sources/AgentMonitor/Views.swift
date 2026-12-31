@@ -13,6 +13,9 @@ struct MenuView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Agents").font(.headline)
+                if !monitor.guardrail.engaged.isEmpty {
+                    Badge(text: "\(monitor.guardrail.engaged.count) auto-throttled", color: .orange)
+                }
                 Spacer()
                 Totals(cpu: snap.cpu, memory: snap.groups.reduce(0) { $0 + $1.memory },
                        watts: snap.groups.reduce(0) { $0 + $1.watts })
@@ -51,6 +54,7 @@ struct MenuView: View {
                 Divider()
                 Text("CPU: 100% = one core. Power is the kernel's estimate.")
                     .font(.caption2).foregroundStyle(.tertiary)
+                GuardrailControls(monitor: monitor)
                 HStack {
                     LoginItemToggle()
                     Spacer()
@@ -113,7 +117,7 @@ struct SessionView: View {
                         ForEach(session.ports.prefix(3), id: \.self) { port in
                             Badge(text: ":\(port)", color: .green)
                         }
-                        if throttled { Badge(text: "throttled", color: .orange) }
+                        if throttled { Badge(text: monitor.isAutoThrottled(session) ? "auto-throttled" : "throttled", color: .orange) }
                         if paused { Badge(text: "paused", color: .blue) }
                     }
                     Text(paused ? "paused" : session.status)

@@ -56,6 +56,10 @@ private func state(_ pid: Int32) -> String {
     for p in procs { #expect(!Control.isAlive(p.identity)) }
 }
 
+@Test func thisProcessIsAlive() throws {
+    #expect(Control.isAlive(try #require(Control.current)))
+}
+
 @Test func readsListeningPortsOfARealProcess() throws {
     let server = Process()
     server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")

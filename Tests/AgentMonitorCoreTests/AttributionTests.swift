@@ -22,6 +22,103 @@ private func p(_ pid: Int32, _ ppid: Int32, _ command: String, cpu: Double = 0, 
     #expect(classify("/bin/zsh -c claude-ish") == nil)
 }
 
+@Test(arguments: [
+    ("hermes chat", "Hermes"),
+    ("/Users/me/.hermes/hermes-agent/venv/bin/python3 /Users/me/.local/bin/hermes --resume abc", "Hermes"),
+    ("python -m hermes_cli.main gateway run", "Hermes"),
+    ("/Users/me/.local/bin/droid exec fix-it", "Droid"),
+    ("/Users/me/.opencode/bin/opencode", "OpenCode"),
+    ("node /opt/homebrew/bin/opencode run hi", "OpenCode"),
+    ("node /opt/homebrew/bin/gemini -p hello", "Gemini CLI"),
+    ("/opt/homebrew/bin/node --max-old-space-size=8192 /opt/homebrew/bin/gemini", "Gemini CLI"),
+    ("node /opt/homebrew/lib/node_modules/@google/gemini-cli/dist/index.js", "Gemini CLI"),
+    ("/Users/me/.local/bin/aider --model sonnet", "Aider"),
+    ("/opt/homebrew/Python.app/Contents/MacOS/Python /Users/me/.local/bin/aider", "Aider"),
+    ("python3.12 -m aider --yes", "Aider"),
+])
+func classifiesCLIAgents(command: String, name: String) {
+    #expect(classify(command) == Agent(name, .cli))
+}
+
+@Test(arguments: [
+    "/Applications/Windsurf.app/Contents/MacOS/Electron",
+    "/Applications/Windsurf - Next.app/Contents/MacOS/Electron",
+    "/Applications/Windsurf.app/Contents/Frameworks/Windsurf Helper (Renderer).app/Contents/MacOS/Windsurf Helper (Renderer) --type=renderer",
+    "Windsurf Helper (Plugin)",
+])
+func classifiesWindsurf(command: String) {
+    #expect(classify(command) == Agent("Windsurf", .app))
+}
+
+@Test(arguments: [
+    "vim gemini",
+    "/bin/zsh -c aider --yes",
+    "node /Users/me/gemini/server.js",
+    "node server.js gemini",
+    "node -e gemini",
+    "python -c aider",
+    "python -m pytest aider",
+    "python -m",
+    "node",
+    "tail -f /Users/me/.hermes/logs/agent.log",
+    "/repo/node_modules/react-native/sdks/hermesc/osx-bin/hermesc -O app.js",
+    "node /lib/node_modules/@google/gemini-cli/node_modules/some-mcp/dist/index.js",
+    "",
+])
+func ignoresCommandsThatOnlyMentionAnAgent(command: String) {
+    #expect(classify(command) == nil)
+}
+
+@Test(arguments: [
+    ("python3 /Users/me/.local/bin/hermes", "Hermes"),
+    ("/Users/me/.local/bin/droid", "Droid"),
+    ("/Users/me/.opencode/bin/opencode", "OpenCode"),
+    ("node /opt/homebrew/bin/gemini", "Gemini CLI"),
+    ("python3 /Users/me/.local/bin/aider", "Aider"),
+])
+func cliAgentsOwnTheirProcessTree(command: String, name: String) {
+    let table = [
+        p(100, 1, "/bin/zsh"),
+        p(200, 100, command, cpu: 3),
+        // Gemini CLI and OpenCode start a second copy of themselves.
+        p(210, 200, command, cpu: 4),
+        p(220, 210, "/bin/zsh -c npm test"),
+        p(230, 220, "node /repo/node_modules/.bin/vitest run", cpu: 150),
+        p(300, 100, command),
+    ]
+    let cwd: (Int32) -> String? = { [200: "/Users/me/web", 300: "/Users/me/web/.worktrees/fix-login"][$0] }
+    let snap = Attribution.snapshot(table, cwd: cwd)
+    #expect(snap.groups.map(\.name) == [name])
+    let s = snap.sessions
+    #expect(s.map(\.root.pid) == [200, 300])
+    #expect(s.map(\.title) == ["web", "web (worktree)"])
+    #expect(Set(s[0].procs.map(\.pid)) == [200, 210, 220, 230])
+    #expect(Set(s[0].workers.map(\.pid)) == [220, 230])
+    #expect(s[0].status == "running node vitest run")
+}
+
+@Test func windsurfIsOneSessionAndAgentsInItsTerminalAreTheirOwn() {
+    let table = [
+        p(500, 1, "/Applications/Windsurf.app/Contents/MacOS/Electron"),
+        p(510, 500, "/Applications/Windsurf.app/Contents/Resources/app/extensions/windsurf/bin/language_server_macos_arm --api"),
+        p(520, 500, "/bin/zsh -l"),
+        p(530, 520, "node /opt/homebrew/bin/gemini"),
+        p(540, 530, "cargo build", cpu: 90),
+    ]
+    let snap = Attribution.snapshot(table)
+    #expect(Set(snap.groups.map(\.name)) == ["Windsurf", "Gemini CLI"])
+    let windsurf = snap.sessions.first { $0.id == "Windsurf" }
+    #expect(windsurf.map { Set($0.procs.map(\.pid)) } == [500, 510, 520])
+    #expect(snap.sessions.first { $0.root.pid == 530 }?.activities.map(\.proc.pid) == [540])
+}
+
+@Test func labelsWorktrees() {
+    #expect(shortPath("/Users/me/web/.claude/worktrees/abc/src") == "web (worktree)")
+    #expect(shortPath("/Users/me/web/.gemini/worktrees/abc") == "web (worktree)")
+    #expect(shortPath("/Users/me/web/.worktrees/hermes-1a2b") == "web (worktree)")
+    #expect(shortPath("/Users/me/web/worktrees/abc") == "abc")
+}
+
 @Test func nestedProcessesBelongToTheirNearestSession() {
     let table = [
         p(100, 1, "/bin/zsh"),
