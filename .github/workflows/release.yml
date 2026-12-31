@@ -4,17 +4,36 @@ on:
   push:
     tags: ["v*"]
 permissions:
-  contents: write
+  contents: read
 jobs:
-  release:
-    runs-on: macos-15
+  build:
+    runs-on: offstage-macos
     steps:
       - uses: actions/checkout@v4
       - run: scripts/test.sh
       - run: scripts/bundle.sh "${GITHUB_REF_NAME#v}"
+      # bundle.sh falls back to one architecture without full Xcode; never publish that.
+      - name: Check the app is universal
+        run: lipo dist/AgentMonitor.app/Contents/MacOS/AgentMonitor -verify_arch arm64 x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AgentMonitor
+          path: dist/AgentMonitor.zip
+          if-no-files-found: error
+  # Separate job so only this one gets a token that can write to the repo.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AgentMonitor
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/AgentMonitor.zip \
-            --title "$GITHUB_REF_NAME" --generate-notes
+          gh release create "$GITHUB_REF_NAME" AgentMonitor.zip \
+            --verify-tag --title "$GITHUB_REF_NAME" --generate-notes

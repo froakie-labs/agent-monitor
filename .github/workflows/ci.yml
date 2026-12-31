@@ -3,11 +3,18 @@ on:
   push:
     branches: [main]
   pull_request:
+permissions:
+  contents: read
 jobs:
   test:
-    runs-on: macos-15
+    runs-on: offstage-macos
     steps:
       - uses: actions/checkout@v4
       - run: swift --version
+      - run: swift build
+      # Unit tests plus pause/throttle/kill tests against real process trees.
       - run: scripts/test.sh
       - run: scripts/bundle.sh
+      # bundle.sh falls back to one architecture without full Xcode; catch that before a release.
+      - name: Check the app is universal
+        run: lipo dist/AgentMonitor.app/Contents/MacOS/AgentMonitor -verify_arch arm64 x86_64
