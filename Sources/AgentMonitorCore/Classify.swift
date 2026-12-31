@@ -12,7 +12,39 @@ public func classify(_ command: String) -> Agent? {
     if base == "cursor-agent" { return Agent("Cursor", .cli) }
     if exe.contains("/Cursor.app/") || exe.hasPrefix("Cursor Helper") { return Agent("Cursor", .app) }
     if exe.contains("/Antigravity") { return Agent("Antigravity", .app) }
-    return nil
+    if exe.contains("/Windsurf.app/") || exe.contains("/Windsurf - Next.app/") || exe.hasPrefix("Windsurf Helper") {
+        return Agent("Windsurf", .app)
+    }
+    return cliAgent(program(command))
+}
+
+private func cliAgent(_ program: String) -> Agent? {
+    // Gemini CLI's entry point, when it is run by its full path instead of the `gemini` link.
+    if program.hasSuffix("/@google/gemini-cli/dist/index.js") { return Agent("Gemini CLI", .cli) }
+    switch basename(program) {
+    case "hermes", "hermes_cli.main": return Agent("Hermes", .cli)
+    case "droid": return Agent("Droid", .cli)
+    case "opencode", ".opencode": return Agent("OpenCode", .cli)
+    case "gemini", "gemini.js": return Agent("Gemini CLI", .cli)
+    case "aider": return Agent("Aider", .cli)
+    default: return nil
+    }
+}
+
+/// What a command line really runs. Gemini CLI, Aider and Hermes are scripts, so their processes
+/// look like "node --flag /opt/homebrew/bin/gemini" or "python -m aider"; for those this is the
+/// script or module, not the interpreter.
+func program(_ command: String) -> String {
+    let words = command.split(separator: " ").map(String.init)
+    guard let first = words.first else { return command }
+    let base = basename(first).lowercased()
+    guard base == "node" || base == "bun" || base.hasPrefix("python") else { return first }
+    for (i, word) in words.enumerated().dropFirst() {
+        if word == "-c" || word == "-e" { return first }
+        if word == "-m" { return i + 1 < words.count ? words[i + 1] : first }
+        if !word.hasPrefix("-") { return word }
+    }
+    return first
 }
 
 func basename(_ path: String) -> String {
@@ -20,9 +52,12 @@ func basename(_ path: String) -> String {
     return trimmed.split(separator: "/").last.map(String.init) ?? trimmed
 }
 
+/// Folders inside a repo where agents and people keep its git worktrees.
+private let worktreeFolders = ["/.claude/worktrees/", "/.gemini/worktrees/", "/.worktrees/"]
+
 public func shortPath(_ path: String?, home: String = NSHomeDirectory()) -> String {
     guard let path, !path.isEmpty, path != "/" else { return "" }
-    if let range = path.range(of: "/.claude/worktrees/") {
+    if let range = worktreeFolders.lazy.compactMap({ path.range(of: $0) }).first {
         return "\(basename(String(path[..<range.lowerBound]))) (worktree)"
     }
     if path == home { return "~" }

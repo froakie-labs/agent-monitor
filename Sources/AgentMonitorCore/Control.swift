@@ -56,6 +56,13 @@ public enum Control {
         for p in targets where isAlive(p.identity) { kill(p.pid, SIGKILL) }
     }
 
+    /// This process.
+    public static var current: ProcID? {
+        DarwinSampler.bsdInfo(getpid()).map {
+            ProcID(pid: getpid(), started: Double($0.pbi_start_tvsec) + Double($0.pbi_start_tvusec) / 1e6)
+        }
+    }
+
     /// Same pid and same start time: guards against signalling a recycled pid.
     public static func isAlive(_ id: ProcID) -> Bool {
         guard let info = DarwinSampler.bsdInfo(id.pid) else { return false }

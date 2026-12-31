@@ -1,7 +1,7 @@
 import Foundation
 
 public enum TextReport {
-    public static func render(_ snap: Snapshot) -> String {
+    public static func render(_ snap: Snapshot, guardrails: GuardrailStatus = .off) -> String {
         var lines: [String] = []
         func pad(_ s: String, _ n: Int) -> String { String(repeating: " ", count: max(0, n - s.count)) + s }
         func mem(_ n: UInt64) -> String {
@@ -12,7 +12,8 @@ public enum TextReport {
             lines.append("\(g.name)  \(Int(g.cpu.rounded()))% CPU  \(mem(g.memory))  \(watts(g.watts))")
             for s in g.sessions {
                 let ports = s.ports.map { ":\($0)" }.joined(separator: " ")
-                lines.append("  \(s.title)\(ports.isEmpty ? "" : " [\(ports)]"): \(s.status)  (\(Int(s.cpu.rounded()))%, \(mem(s.memory)), \(s.procs.count) procs)")
+                let throttled = guardrails.sessions[s.id].map { " [auto-throttled: \($0.rawValue)]" } ?? ""
+                lines.append("  \(s.title)\(ports.isEmpty ? "" : " [\(ports)]")\(throttled): \(s.status)  (\(Int(s.cpu.rounded()))%, \(mem(s.memory)), \(s.procs.count) procs)")
                 for a in s.activities {
                     lines.append("    \(pad(String(a.proc.pid), 6)) \(pad("\(Int(a.proc.cpu.rounded()))%", 5)) \(pad(mem(a.proc.memory), 5))  \(a.summary)  [\(a.place)]")
                 }

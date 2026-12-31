@@ -39,7 +39,7 @@ public struct Proc: Sendable, Equatable {
     public var identity: ProcID { ProcID(pid: pid, started: started) }
 }
 
-public struct ProcID: Hashable, Sendable {
+public struct ProcID: Hashable, Codable, Sendable {
     public let pid: Int32
     public let started: Double
 }
